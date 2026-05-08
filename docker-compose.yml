@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  musitag:
+    build: ./server
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./music:/app/music
+      - ./data:/app/data
+    environment:
+      - MUSIC_DIR=/app/music
+      - HOST=0.0.0.0
+      - PORT=8765
+    restart: unless-stopped

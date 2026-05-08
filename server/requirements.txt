@@ -1,0 +1,10 @@
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+mutagen==1.47.0
+Pillow==10.1.0
+httpx==0.25.2
+watchfiles==0.21.0
+sqlalchemy==2.0.23
+aiofiles==23.2.1
+python-multipart==0.0.6
+pydantic==2.5.2
