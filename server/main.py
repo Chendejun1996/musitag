@@ -673,5 +673,7 @@ async def health():
 # ─── Entry Point ──────────────────────────────────────────
 if __name__ == "__main__":
     import uvicorn
-    from config import HOST, PORT
-    uvicorn.run(app, host=HOST, port=PORT, log_level="info")
+    import os
+    host = os.environ.get("MUSITAG_HOST", "0.0.0.0")
+    port = int(os.environ.get("MUSITAG_PORT", "8765"))
+    uvicorn.run(app, host=host, port=port, log_level="info")

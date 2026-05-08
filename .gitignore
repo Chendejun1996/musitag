@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+*.egg-info/
+dist/
+
+# Database
+*.db
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Music test files
+*.mp3
+*.flac
+*.wav
+*.ogg
+*.m4a
+
+# Data
+data/covers/
+data/*.db

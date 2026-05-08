@@ -11,7 +11,7 @@ MUSIC_DIR = os.environ.get("MUSIC_DIR", str(BASE_DIR / "music"))
 
 # Server config
 HOST = os.environ.get("HOST", "0.0.0.0")
-PORT = int(os.environ.get("PORT", "8765"))
+PORT = int(os.environ.get("MUSITAG_PORT", "8765"))
 
 # Database
 DATABASE_URL = os.environ.get(
