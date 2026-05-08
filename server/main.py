@@ -9,7 +9,7 @@ import datetime
 from io import BytesIO
 from typing import Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Query, Request, Response
+from fastapi import FastAPI, Depends, HTTPException, Query, Request, Response, UploadFile, File
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -572,7 +572,267 @@ async def get_genres(db: Session = Depends(get_db)):
     return subsonic_response({"genres": {"genre": genre_list if genre_list else None}})
 
 
-# ─── MusiTag Specific API (刮削/标签管理) ──────────────────
+# ═══════════════════════════════════════════════════════════
+# ─── Shengyin-compatible API (笙音 Flutter 客户端兼容) ──
+# ═══════════════════════════════════════════════════════════
+
+@app.get("/api/ping")
+async def api_ping():
+    return {"status": "ok", "version": "0.1.0", "service": "MusiTag"}
+
+
+@app.get("/api/albums")
+async def api_albums(sort: str = "name", db: Session = Depends(get_db)):
+    query = db.query(Album)
+    if sort == "name":
+        query = query.order_by(Album.name)
+    elif sort == "year":
+        query = query.order_by(Album.year.desc())
+    elif sort == "newest":
+        query = query.order_by(Album.created_at.desc())
+    albums = query.all()
+    return {"albums": [{
+        "id": a.id,
+        "name": a.name or "未知专辑",
+        "artist": a.artist.name if a.artist else "",
+        "artist_id": a.artist_id,
+        "year": a.year,
+        "song_count": a.song_count,
+        "cover": a.cover_path or "",
+    } for a in albums]}
+
+
+@app.get("/api/albums/{album_id}")
+async def api_album_detail(album_id: int, db: Session = Depends(get_db)):
+    album = db.query(Album).filter(Album.id == album_id).first()
+    if not album:
+        raise HTTPException(404)
+    tracks = db.query(Track).filter(Track.album_id == album_id).order_by(Track.disc_number, Track.track_number).all()
+    return {
+        "id": album.id,
+        "name": album.name,
+        "artist": album.artist.name if album.artist else "",
+        "artist_id": album.artist_id,
+        "year": album.year,
+        "genre": album.genre,
+        "song_count": album.song_count,
+        "songs": [{
+            "id": t.id,
+            "title": t.title,
+            "artist": t.artist.name if t.artist else "",
+            "album": album.name,
+            "track_number": t.track_number,
+            "disc_number": t.disc_number,
+            "duration": t.duration,
+            "path": t.path,
+        } for t in tracks],
+    }
+
+
+@app.get("/api/artists")
+async def api_artists(db: Session = Depends(get_db)):
+    artists = db.query(Artist).order_by(Artist.name).all()
+    return {"artists": [{
+        "id": a.id,
+        "name": a.name,
+        "album_count": len(a.albums) if a.albums else 0,
+        "cover": a.cover_path or "",
+    } for a in artists]}
+
+
+@app.get("/api/artists/{artist_id}")
+async def api_artist_detail(artist_id: int, db: Session = Depends(get_db)):
+    artist = db.query(Artist).filter(Artist.id == artist_id).first()
+    if not artist:
+        raise HTTPException(404)
+    albums = db.query(Album).filter(Album.artist_id == artist_id).order_by(Album.year.desc()).all()
+    return {
+        "id": artist.id,
+        "name": artist.name,
+        "albums": [{
+            "id": a.id,
+            "name": a.name,
+            "year": a.year,
+            "song_count": a.song_count,
+            "cover": a.cover_path or "",
+        } for a in albums],
+    }
+
+
+@app.get("/api/songs")
+async def api_songs(album_id: Optional[int] = Query(None), artist_id: Optional[int] = Query(None), db: Session = Depends(get_db)):
+    query = db.query(Track)
+    if album_id is not None:
+        query = query.filter(Track.album_id == album_id)
+    if artist_id is not None:
+        query = query.filter(Track.artist_id == artist_id)
+    tracks = query.order_by(Track.title).all()
+    return {"songs": [{
+        "id": t.id,
+        "title": t.title,
+        "artist": t.artist.name if t.artist else "",
+        "album": t.album.name if t.album else "",
+        "album_id": t.album_id,
+        "artist_id": t.artist_id,
+        "track_number": t.track_number,
+        "disc_number": t.disc_number,
+        "duration": t.duration,
+        "year": t.year,
+        "genre": t.genre,
+        "path": t.path,
+        "has_cover": t.has_cover,
+    } for t in tracks]}
+
+
+@app.get("/api/songs/{song_id}")
+async def api_song_detail(song_id: int, db: Session = Depends(get_db)):
+    t = db.query(Track).filter(Track.id == song_id).first()
+    if not t:
+        raise HTTPException(404)
+    return {"song": {
+        "id": t.id,
+        "title": t.title,
+        "artist": t.artist.name if t.artist else "",
+        "album": t.album.name if t.album else "",
+        "album_id": t.album_id,
+        "artist_id": t.artist_id,
+        "album_artist": t.artist.name if t.artist else "",
+        "track_number": t.track_number,
+        "disc_number": t.disc_number,
+        "duration": t.duration,
+        "year": t.year,
+        "genre": t.genre,
+        "path": t.path,
+    }}
+
+
+@app.get("/api/stream/{song_id}")
+async def api_stream_song(song_id: int, db: Session = Depends(get_db)):
+    track = db.query(Track).filter(Track.id == song_id).first()
+    if not track or not os.path.exists(track.path):
+        raise HTTPException(404)
+    content_type = track.mime_type or "audio/mpeg"
+    return FileResponse(track.path, media_type=content_type, filename=os.path.basename(track.path))
+
+
+@app.get("/api/cover/{song_id}")
+async def api_cover_by_song(song_id: int, db: Session = Depends(get_db)):
+    """Get cover art by song id"""
+    track = db.query(Track).filter(Track.id == song_id).first()
+    if not track:
+        raise HTTPException(404)
+    # Try album cover first
+    if track.album and track.album.cover_path and os.path.exists(track.album.cover_path):
+        return FileResponse(track.album.cover_path, media_type=track.album.cover_mime or "image/jpeg")
+    # Try embedded cover
+    if track.has_cover and os.path.exists(track.path):
+        try:
+            audio = mutagen.File(track.path)
+            if audio and audio.tags:
+                for tag_key in ["APIC:Cover", "APIC:", "covr", "metadata_block_picture"]:
+                    if tag_key in audio.tags:
+                        pic = audio.tags[tag_key]
+                        if hasattr(pic, 'data'):
+                            return Response(content=pic.data, media_type="image/jpeg")
+        except:
+            pass
+    raise HTTPException(404, "Cover not found")
+
+
+@app.get("/api/cover/album/{album_id}")
+async def api_cover_by_album(album_id: int, db: Session = Depends(get_db)):
+    album = db.query(Album).filter(Album.id == album_id).first()
+    if not album:
+        raise HTTPException(404)
+    if album.cover_path and os.path.exists(album.cover_path):
+        return FileResponse(album.cover_path, media_type=album.cover_mime or "image/jpeg")
+    raise HTTPException(404, "Cover not found")
+
+
+@app.post("/api/cover/{song_id}")
+async def api_upload_cover(song_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Upload a cover image for a song"""
+    track = db.query(Track).filter(Track.id == song_id).first()
+    if not track:
+        raise HTTPException(404)
+    from config import DATA_DIR
+    covers_dir = DATA_DIR / "covers"
+    covers_dir.mkdir(parents=True, exist_ok=True)
+    cover_path = covers_dir / f"upload_{song_id}.jpg"
+    content = await file.read()
+    with open(cover_path, "wb") as f:
+        f.write(content)
+    return {"status": "ok", "path": str(cover_path)}
+
+
+@app.get("/api/search")
+async def api_search(q: str = Query(""), db: Session = Depends(get_db)):
+    """Search albums, artists, and songs"""
+    like = f"%{q}%"
+    albums = db.query(Album).filter(Album.name.ilike(like)).all()
+    artists = db.query(Artist).filter(Artist.name.ilike(like)).all()
+    songs = db.query(Track).filter(Track.title.ilike(like)).all()
+    return {
+        "albums": [{"id": a.id, "name": a.name, "artist": a.artist.name if a.artist else ""} for a in albums],
+        "artists": [{"id": a.id, "name": a.name, "album_count": len(a.albums) if a.albums else 0} for a in artists],
+        "songs": [{"id": t.id, "title": t.title, "artist": t.artist.name if t.artist else "", "album": t.album.name if t.album else "", "duration": t.duration} for t in songs],
+    }
+
+
+@app.post("/api/scrape/{song_id}")
+async def api_scrape_song(song_id: int, db: Session = Depends(get_db)):
+    """Scrape a single song by id"""
+    track = db.query(Track).filter(Track.id == song_id).first()
+    if not track:
+        raise HTTPException(404)
+    result = await scraper.scrape_file(track.path)
+    return {"status": "ok", "result": result}
+
+
+@app.post("/api/scrape/apply/{song_id}")
+async def api_apply_scraped(song_id: int, db: Session = Depends(get_db)):
+    """Apply scraped metadata to file tags"""
+    track = db.query(Track).filter(Track.id == song_id).first()
+    if not track:
+        raise HTTPException(404)
+    result = await scraper.scrape_file(track.path)
+    if "error" in result:
+        return {"status": "error", "message": result["error"]}
+    editor = TagEditor(track.path)
+    tags = {}
+    if result.get("title"): tags["title"] = result["title"]
+    if result.get("artist"): tags["artist"] = result["artist"]
+    if result.get("album"): tags["album"] = result["album"]
+    if result.get("year"): tags["year"] = str(result["year"])
+    if result.get("lyrics"): tags["lyrics"] = result["lyrics"]
+    saved = editor.write(tags)
+    if saved:
+        scanner.scan_file(track.path, db)
+        db.commit()
+    return {"status": "ok" if saved else "error"}
+
+
+@app.put("/api/tags/{song_id}")
+async def api_put_tags(song_id: int, tags: dict, db: Session = Depends(get_db)):
+    """PUT tags (same as POST, for compat)"""
+    return await api_save_tags(song_id, tags, db)
+
+
+@app.post("/api/tags/batch")
+async def api_batch_tags(body: dict, db: Session = Depends(get_db)):
+    """Batch write tags for multiple songs"""
+    paths_str = body.get("paths", "")
+    tags_str = body.get("tags", "{}")
+    paths = [p.strip() for p in paths_str.split(",") if p.strip()]
+    results = []
+    for p in paths:
+        editor = TagEditor(p)
+        saved = editor.write(tags_str)
+        results.append({"path": p, "ok": saved})
+    return {"status": "ok", "results": results}
+
+
+# ─── MusiTag Original API ──────────────────
 
 @app.post("/api/scrape")
 async def api_scrape(path: str = Query(...)):
